@@ -64,19 +64,19 @@
         // refraction : chaque pli décale l'image perpendiculairement (displace 0.4)
         vec2 off = perp * edge * 0.06 * k + dir * 0.015 * k;
         // dispersion : R, G, B réfractés différemment (dispersion 1)
-        float disp = 0.018 * k * (0.4 + slope);
+        float disp = 0.0;
         vec3 col;
         col.r = sampleImg(uv + off * 1.00 + perp * disp).r;
         col.g = sampleImg(uv + off * 1.08).g;
         col.b = sampleImg(uv + off * 1.16 - perp * disp).b;
         // reflet iridescent sur l'arête de chaque pli
         float rim = pow(1.0 - abs(edge)*2.0, 14.0) * k;
-        vec3 irid = 0.5 + 0.5 * cos(6.2831 * (fold + vec3(0.0, 0.33, 0.67)) + time * 0.3);
+        vec3 irid = vec3(1.0);
         col += irid * rim * 0.55;
         // godrays : léger halo lumineux dans la direction du mouvement
         float rays = 0.0;
         for (int i = 1; i <= 6; i++) { rays += texture2D(trail, uv - dir * float(i) * 0.012).b; }
-        col += vec3(0.75, 0.85, 1.0) * rays / 6.0 * 0.12 * k;
+        col += vec3(1.0) * rays / 6.0 * 0.12 * k;
         // diffuse : grain fin
         col += (hash(uv*res + time) - 0.5) * 0.035;
         gl_FragColor = vec4(col, 1.0);
@@ -105,14 +105,14 @@
         float a = abs(shade) * 0.28 * k;
         // arête iridescente
         float rim = pow(1.0 - abs(edge)*2.0, 14.0) * k;
-        vec3 irid = 0.5 + 0.5 * cos(6.2831 * (fold + vec3(0.0, 0.33, 0.67)) + time * 0.3);
+        vec3 irid = vec3(1.0);
         col = mix(col, irid, clamp(rim * 1.5, 0.0, 1.0));
         a = max(a, rim * 0.85);
         // halo dans le sens du mouvement
         float rays = 0.0;
         for (int i = 1; i <= 6; i++) { rays += texture2D(trail, uv - dir * float(i) * 0.012).b; }
         float glow = rays / 6.0 * 0.18 * k;
-        col = mix(col, vec3(0.75, 0.85, 1.0), clamp(glow / max(a + glow, 1e-4), 0.0, 1.0));
+        col = mix(col, vec3(1.0), clamp(glow / max(a + glow, 1e-4), 0.0, 1.0));
         a = clamp(a + glow + (hash(uv*res + time) - 0.5) * 0.02 * k, 0.0, 1.0);
         gl_FragColor = vec4(col * a, a);
       }`;
@@ -147,7 +147,7 @@
       gl.useProgram(trailP.pr); gl.bindFramebuffer(gl.FRAMEBUFFER, B.fb); gl.viewport(0, 0, B.w, B.h);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, A.tex); gl.uniform1i(trailP.u.prev, 0);
       gl.uniform2f(trailP.u.mouse, m.x, m.y); gl.uniform2f(trailP.u.lastMouse, last.x, last.y); gl.uniform2f(trailP.u.vel, vx, vy);
-      gl.uniform1f(trailP.u.aspect, W / H); gl.uniform1f(trailP.u.decay, Math.pow(0.975, dt)); gl.uniform1f(trailP.u.radius, 0.13);
+      gl.uniform1f(trailP.u.aspect, W / H); gl.uniform1f(trailP.u.decay, Math.pow(0.975, dt)); gl.uniform1f(trailP.u.radius, 0.07);
       gl.uniform1f(trailP.u.strength, inside ? Math.min(0.4, 0.05 + speed * 16.0) : 0.0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); var t = A; A = B; B = t;
       if (imgTex) { gl.useProgram(compP.pr); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
