@@ -9,7 +9,7 @@
     var cs = getComputedStyle(img);
     canvas.style.cssText = "position:absolute;left:" + img.offsetLeft + "px;top:" + img.offsetTop + "px;width:" + img.offsetWidth + "px;height:" + img.offsetHeight + "px;display:block;pointer-events:none;border-radius:" + cs.borderRadius + ";z-index:" + (cs.zIndex === "auto" ? 0 : cs.zIndex) + ";opacity:" + cs.opacity + ";filter:" + cs.filter + ";transform:" + cs.transform + ";";
     if (getComputedStyle(host).position === "static") host.style.position = "relative";
-    var gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: false });
+    var gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: true, alpha: true });
     if (!gl) return;
     var tex0 = new Image(); tex0.crossOrigin = "anonymous"; tex0.src = PHOTO;
 
@@ -82,6 +82,40 @@
         gl_FragColor = vec4(col, 1.0);
       }`;
 
+    // ---------- Mode superposition : sans photo, on dessine seulement les plis par-dessus l'image ----------
+    var overFS = `precision highp float; varying vec2 uv;
+      uniform sampler2D trail; uniform float time; uniform vec2 res;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
+      void main(){
+        vec4 t = texture2D(trail, uv);
+        float I = t.b; vec2 dir = t.rg*2.0-1.0;
+        float aspect = res.x/res.y;
+        float ang = -(0.49 * 3.14159265 * 0.5 + 0.35);
+        vec2 axis = vec2(cos(ang), sin(ang));
+        vec2 perp = vec2(-axis.y, axis.x);
+        vec2 p = vec2(uv.x*aspect, uv.y);
+        float stripes = dot(p, perp) * 26.0 + time * 0.05 * 6.2831;
+        stripes += sin(dot(p, axis) * 5.0 + time * 0.04 * 6.2831) * 0.9;
+        float fold = fract(stripes);
+        float edge = fold - 0.5;
+        float k = smoothstep(0.02, 0.9, I);
+        // ombre / lumière de chaque pli (donne le relief)
+        float shade = edge * 2.0;
+        vec3 col = shade > 0.0 ? vec3(1.0) : vec3(0.0);
+        float a = abs(shade) * 0.28 * k;
+        // arête iridescente
+        float rim = pow(1.0 - abs(edge)*2.0, 14.0) * k;
+        vec3 irid = 0.5 + 0.5 * cos(6.2831 * (fold + vec3(0.0, 0.33, 0.67)) + time * 0.3);
+        col = mix(col, irid, clamp(rim * 1.5, 0.0, 1.0));
+        a = max(a, rim * 0.85);
+        // halo dans le sens du mouvement
+        float rays = 0.0;
+        for (int i = 1; i <= 6; i++) { rays += texture2D(trail, uv - dir * float(i) * 0.012).b; }
+        float glow = rays / 6.0 * 0.18 * k;
+        col = mix(col, vec3(0.75, 0.85, 1.0), clamp(glow / max(a + glow, 1e-4), 0.0, 1.0));
+        a = clamp(a + glow + (hash(uv*res + time) - 0.5) * 0.02 * k, 0.0, 1.0);
+        gl_FragColor = vec4(col * a, a);
+      }`;
 
     function compile(t, c) { var o = gl.createShader(t); gl.shaderSource(o, c); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; }
     function program(fs) { var pr = gl.createProgram(); gl.attachShader(pr, compile(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, compile(gl.FRAGMENT_SHADER, fs));
@@ -95,7 +129,7 @@
       if (d) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, d); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); return t; }
     function makeTarget(w, h) { var tex = makeTex(w, h), fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0); gl.clearColor(0.5, 0.5, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); return { tex: tex, fb: fb, w: w, h: h }; }
-    var trailP = program(trailFS), compP = program(compFS), imgTex = null, A, B, W, H;
+    var trailP = program(trailFS), compP = program(compFS), overP = program(overFS), imgTex = null, overlay = false, A, B, W, H;
     function place() { canvas.style.left = img.offsetLeft + "px"; canvas.style.top = img.offsetTop + "px"; canvas.style.width = img.offsetWidth + "px"; canvas.style.height = img.offsetHeight + "px";
       var dpr = Math.min(window.devicePixelRatio || 1, 2); W = canvas.width = Math.max(1, Math.round(img.offsetWidth * dpr)); H = canvas.height = Math.max(1, Math.round(img.offsetHeight * dpr));
       var tw = Math.max(64, Math.round(W / 4)), th = Math.max(64, Math.round(H / 4)); A = makeTarget(tw, th); B = makeTarget(tw, th); }
@@ -121,9 +155,14 @@
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, A.tex); gl.uniform1i(compP.u.trail, 1);
         gl.uniform1f(compP.u.time, time); gl.uniform2f(compP.u.res, W, H); gl.uniform1f(compP.u.imgAspect, tex0.naturalWidth / tex0.naturalHeight);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+      else if (overlay) { gl.useProgram(overP.pr); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+        gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, A.tex); gl.uniform1i(overP.u.trail, 1);
+        gl.uniform1f(overP.u.time, time); gl.uniform2f(overP.u.res, W, H);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
       requestAnimationFrame(frame); }
     tex0.onload = function () { try { imgTex = makeTex(0, 0, tex0); img.insertAdjacentElement("afterend", canvas); } catch (e) { console.warn("folds-hero:", e); } };
-    tex0.onerror = function () { console.warn("folds-hero: photo introuvable (" + PHOTO + ")"); };
+    tex0.onerror = function () { overlay = true; img.insertAdjacentElement("afterend", canvas); };
     requestAnimationFrame(frame);
   }
   function find() { var img = document.querySelector('img[alt="Photo de Louis Chiron"]');
